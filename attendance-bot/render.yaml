@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: school-attendance-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      - key: BOT_TOKEN
+        sync: false
+      - key: GROUP_CHAT_ID
+        sync: false
+      - key: TIMEZONE
+        value: Asia/Tehran
+      - key: LOG_LEVEL
+        value: INFO
+      - key: SELF_PING_ENABLED
+        value: "true"
+      - key: SELF_PING_INTERVAL
+        value: "240"
