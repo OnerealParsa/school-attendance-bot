@@ -1,8 +1,8 @@
 from __future__ import annotations
 import logging
 import uuid
-import jdatetime
 from datetime import datetime
+import jdatetime
 from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 from bot.keyboards import main_menu, admin_approval_keyboard
@@ -24,8 +24,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    settings = context.application.bot_data.get("settings")
+    admin_ids = settings.admin_ids if settings else []
+    is_admin_user = user.id in admin_ids
     await update.effective_message.reply_text(
-        f"🆔 شناسه تلگرام شما:\n`{user.id}`",
+        f"🆔 شناسه شما: `{user.id}`\n"
+        f"👑 ادمین هستید؟ {'✅ بله' if is_admin_user else '❌ خیر'}\n"
+        f"📋 لیست ادمین‌ها: {admin_ids}",
         parse_mode="Markdown",
     )
 
@@ -53,6 +58,7 @@ async def checkin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         user = query.from_user
         now = datetime.now(settings.timezone)
+        now_jalali = jdatetime.datetime.fromgregorian(datetime=now)
         
         seen = context.application.bot_data.setdefault("checked_in", set())
         pending = context.application.bot_data.setdefault("pending_requests", {})
@@ -70,7 +76,7 @@ async def checkin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "user_id": user.id,
             "full_name": full_name,
             "username": username,
-            "date": now.strftime("%Y/%m/%d"),
+            "date": now_jalali.strftime("%Y/%m/%d"),
             "time": now.strftime("%H:%M"),
             "key": key,
         }
