@@ -51,5 +51,5 @@ def load_settings() -> Settings:
         self_ping_enabled=os.getenv("SELF_PING_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
         self_ping_interval=max(60, int(os.getenv("SELF_PING_INTERVAL", "240"))),
         render_external_url=os.getenv("RENDER_EXTERNAL_URL", "").strip() or None,
-        admin_ids: list[int],
+        admin_ids=admin_ids,
     )
