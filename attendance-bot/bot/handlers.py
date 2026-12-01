@@ -1,11 +1,16 @@
 from __future__ import annotations
 import logging
+import uuid
 from datetime import datetime
 from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
-from bot.keyboards import main_menu
+from bot.keyboards import main_menu, admin_approval_keyboard
 
 logger = logging.getLogger(__name__)
+
+def is_admin(user_id: int, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    settings = context.application.bot_data["settings"]
+    return user_id in settings.admin_ids
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     name = update.effective_user.full_name or "کاربر"
@@ -20,47 +25,137 @@ async def chatid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def checkin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
+    await query.answer()
+    
     settings = context.application.bot_data["settings"]
     group_id = settings.group_chat_id
     if group_id is None:
-        await query.answer("هنوز گروه مقصد تنظیم نشده است.", show_alert=True)
+        await query.edit_message_text("هنوز گروه مقصد تنظیم نشده است.")
         return
 
     user = query.from_user
     now = datetime.now(settings.timezone)
-    # In-memory duplicate protection only; resets when the process restarts.
+    
+    # بررسی تکراری بودن در حافظه موقت
     seen: set[tuple[str, int]] = context.application.bot_data.setdefault("checked_in", set())
+    pending: dict[str, dict] = context.application.bot_data.setdefault("pending_requests", {})
+    
     key = (now.date().isoformat(), user.id)
     if key in seen:
-        await query.answer("حضور شما امروز قبلاً ثبت شده است.", show_alert=True)
+        await query.edit_message_text("حضور شما امروز قبلاً ثبت شده است.")
         return
 
-    full_name = " ".join((user.first_name or "", user.last_name or "")).strip() or "بدون نام"
+    # ایجاد شناسه یکتا برای درخواست
+    request_id = str(uuid.uuid4())[:8]
+    full_name = user.full_name or "بدون نام"
     username = f" (@{user.username})" if user.username else ""
-    message = (
-        "✅ ثبت حضور\n"
-        f"👤 نام: {full_name}{username}\n"
-        f"🆔 شناسه تلگرام: `{user.id}`\n"
-        f"📅 تاریخ: {now:%Y/%m/%d}\n"
-        f"🕒 ساعت: {now:%H:%M}"
-    )
-    try:
-        await context.bot.send_message(chat_id=group_id, text=message, parse_mode="Markdown")
-    except Exception:
-        logger.exception("Could not send attendance to group %s", group_id)
-        await query.answer("ارسال به گروه انجام نشد. دسترسی ربات و شناسه گروه را بررسی کنید.", show_alert=True)
+    
+    # ذخیره درخواست در حافظه
+    pending[request_id] = {
+        "user_id": user.id,
+        "full_name": full_name,
+        "username": username,
+        "date": now.strftime("%Y/%m/%d"),
+        "time": now.strftime("%H:%M"),
+        "key": key,
+    }
+
+    # ارسال پیام به ادمین‌ها
+    if not settings.admin_ids:
+        await query.edit_message_text("⚠️ هیچ ادمینی تنظیم نشده است. لطفاً ADMIN_IDS را در تنظیمات وارد کنید.")
         return
 
-    seen.add(key)
-    await query.answer("حضور ثبت و در گروه اعلام شد.")
-    await query.edit_message_text("✅ حضور شما با موفقیت در گروه اعلام شد.", reply_markup=main_menu())
+    admin_message = (
+        "🔔 درخواست جدید حضور\n"
+        f"👤 نام: {full_name}{username}\n"
+        f"🆔 شناسه: `{user.id}`\n"
+        f"📅 تاریخ: {pending[request_id]['date']}\n"
+        f"🕒 ساعت: {pending[request_id]['time']}\n\n"
+        f"شناسه درخواست: {request_id}"
+    )
+    
+    success_count = 0
+    for admin_id in settings.admin_ids:
+        try:
+            await context.bot.send_message(
+                chat_id=admin_id, 
+                text=admin_message, 
+                parse_mode="Markdown",
+                reply_markup=admin_approval_keyboard(request_id, user.id)
+            )
+            success_count += 1
+        except Exception as e:
+            logger.warning(f"Could not send message to admin {admin_id}: {e}")
+
+    if success_count > 0:
+        await query.edit_message_text("✅ درخواست شما ثبت شد و برای تایید به ادمین‌ها ارسال شد. لطفاً منتظر بمانید.")
+    else:
+        await query.edit_message_text("⚠️ ارسال درخواست به ادمین‌ها با خطا مواجه شد. لطفاً از تنظیم بودن ADMIN_IDS مطمئن شوید.")
+
+async def handle_approval(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    
+    admin_id = query.from_user.id
+    if not is_admin(admin_id, context):
+        await query.answer("⛔ شما ادمین نیستید.", show_alert=True)
+        return
+
+    data = query.data.split(":")
+    action = data[1]  # approve یا reject
+    request_id = data[2]
+
+    pending: dict[str, dict] = context.application.bot_data.get("pending_requests", {})
+    if request_id not in pending:
+        await query.edit_message_text("⚠️ این درخواست قبلاً بررسی شده یا منقضی شده است.")
+        return
+
+    req = pending.pop(request_id)  # حذف از لیست انتظار
+    settings = context.application.bot_data["settings"]
+    group_id = settings.group_chat_id
+    user_id = req["user_id"]
+    full_name = req["full_name"]
+    username = req["username"]
+    date_str = req["date"]
+    time_str = req["time"]
+    key = req["key"]
+
+    if action == "approve":
+        # ثبت نهایی و ارسال به گروه
+        seen: set[tuple[str, int]] = context.application.bot_data.setdefault("checked_in", set())
+        seen.add(key)
+
+        group_message = (
+            "✅ ثبت حضور\n"
+            f"👤 نام: {full_name}{username}\n"
+            f"🆔 شناسه تلگرام: `{user_id}`\n"
+            f"📅 تاریخ: {date_str}\n"
+            f"🕒 ساعت: {time_str}"
+        )
+        try:
+            await context.bot.send_message(chat_id=group_id, text=group_message, parse_mode="Markdown")
+            await query.edit_message_text(f"✅ حضور {full_name} تایید و در گروه اعلام شد.")
+        except Exception as e:
+            logger.exception("Could not send to group")
+            # در صورت خطای ارسال به گروه، درخواست را برمی‌گردانیم
+            pending[request_id] = req
+            await query.edit_message_text(f"❌ خطا در ارسال به گروه: {e}")
+
+    elif action == "reject":
+        # اطلاع به کاربر
+        try:
+            await context.bot.send_message(chat_id=user_id, text="❌ درخواست حضور شما توسط ادمین رد شد.")
+        except Exception as e:
+            logger.warning(f"Could not notify user {user_id}: {e}")
+        
+        await query.edit_message_text(f"❌ درخواست {full_name} رد شد.")
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.exception("Unhandled Telegram update error", exc_info=context.error)
-
 
 def register(application: Application) -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("chatid", chatid))
     application.add_handler(CallbackQueryHandler(checkin, pattern=r"^attendance:checkin$"))
+    application.add_handler(CallbackQueryHandler(handle_approval, pattern=r"^attendance:(approve|reject):"))
     application.add_error_handler(on_error)
