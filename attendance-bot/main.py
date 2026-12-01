@@ -31,13 +31,18 @@ async def main() -> None:
     settings = load_settings()
     setup_logging(settings.log_level)
     logger.info("Starting database-free attendance bot")
+    logger.info("Configured admin IDs: %s", settings.admin_ids)
+    if not settings.admin_ids:
+        logger.warning("⚠️ ADMIN_IDS is empty — no admin will receive approval requests!")
+        
     application = ApplicationBuilder().token(settings.bot_token).concurrent_updates(False).build()
     application.bot_data["settings"] = settings
     application.bot_data["checked_in"] = set()
-    register(application)
+    application.bot_data["pending_requests"] = {}
 
     web_module.runtime.update(bot_up=False, started_at=time.time())
     await application.initialize()
+    register(application)
     await application.start()
     await application.updater.start_polling()
     web_module.runtime["bot_up"] = True
