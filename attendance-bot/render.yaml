@@ -4,8 +4,8 @@ services:
     runtime: python
     plan: free
     region: frankfurt
-    buildCommand: pip install -r requirements.txt
-    startCommand: python main.py
+    buildCommand: pip install -r attendance-bot/requirements.txt
+    startCommand: cd attendance-bot && python main.py
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
