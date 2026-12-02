@@ -61,6 +61,7 @@ async def main() -> None:
             task.cancel()
         await application.updater.stop()
         await application.stop()
+        
         await application.shutdown()
 
 if __name__ == "__main__":
